@@ -58,7 +58,6 @@ function canAutoRefine(deps: StructuredChatNamingDeps, record: AgentSessionRecor
 
 async function prepareRefinementRequest(
   deps: StructuredChatNamingDeps,
-  refined: Map<string, { context: string | null; count: number }>,
   request: NamingRequest,
   context: string | null,
   applicable: (req: NamingRequest) => boolean
@@ -67,7 +66,7 @@ async function prepareRefinementRequest(
   if (!canAutoRefine(deps, record)) {
     return null
   }
-  const previous = refined.get(record.sessionId)
+  const previous = record.conversationNameRefinement
   const lastCount = previous?.context === context ? previous.count : 0
   if (lastCount === AUTO_REFINE_USER_MESSAGE_CHECKPOINTS.at(-1)) {
     return null
@@ -83,9 +82,9 @@ async function prepareRefinementRequest(
   ) {
     return null
   }
-  refined.set(record.sessionId, { context, count: checkpoint })
   return {
     ...request,
+    checkpoint,
     firstPrompt,
     nameContext: {
       threadContext: namingContext.threadContext,
@@ -119,7 +118,6 @@ type NamingStore = NonNullable<ReturnType<StructuredChatNamingDeps['getStore']>>
 export function createStructuredChatNamingHandler(deps: StructuredChatNamingDeps) {
   const contextId = (chat: AgentSessionRecord) => chat.providerContextBoundary?.operationId ?? null
   const attempted = new Map<string, string | null>()
-  const refined = new Map<string, { context: string | null; count: number }>()
   const now = deps.now ?? Date.now
   const hostStartedAt = now()
   const logger = neverThrowingStructuredAgentSessionLogger(deps.logger)
@@ -150,6 +148,12 @@ export function createStructuredChatNamingHandler(deps: StructuredChatNamingDeps
   }
   const work = createStructuredChatNamingWork({
     applicable,
+    retryRefinement: (record) => {
+      const current = deps.getStore()?.getRecord(record.sessionId)
+      if (current && contextId(current) === contextId(record) && canAutoRefine(deps, current)) {
+        work.run(current, true, true)
+      }
+    },
     prepare,
     execute: async (request, firstPrompt) => {
       if (!applicable(request)) {
@@ -165,8 +169,13 @@ export function createStructuredChatNamingHandler(deps: StructuredChatNamingDeps
         request.refinement === true
       )
       const store = deps.getStore()
-      if (name && name !== request.record.conversationName && store && applicable(request)) {
-        await setName(store, request.record, name)
+      if (
+        name &&
+        (request.refinement || name !== request.record.conversationName) &&
+        store &&
+        applicable(request)
+      ) {
+        await setName(store, request.record, name, request.checkpoint)
       }
     },
     settled: (record) => {
@@ -242,12 +251,18 @@ export function createStructuredChatNamingHandler(deps: StructuredChatNamingDeps
     }
     return null
   }
-  async function setName(store: NamingStore, record: AgentSessionRecord, name: string) {
+  async function setName(
+    store: NamingStore,
+    record: AgentSessionRecord,
+    name: string,
+    checkpoint?: number
+  ) {
     const named = await store.compareAndSetConversationName(
       record.sessionId,
       name,
       record.conversationName ?? null,
-      contextId(record)
+      contextId(record),
+      checkpoint ? { context: contextId(record), count: checkpoint } : undefined
     )
     if (named) {
       forget(record.sessionId)
@@ -274,7 +289,7 @@ export function createStructuredChatNamingHandler(deps: StructuredChatNamingDeps
     }
     const { record, automatic, refinement } = request
     if (refinement) {
-      return prepareRefinementRequest(deps, refined, request, contextId(record), applicable)
+      return prepareRefinementRequest(deps, request, contextId(record), applicable)
     }
     if (automatic && record.conversationName !== undefined) {
       return null
