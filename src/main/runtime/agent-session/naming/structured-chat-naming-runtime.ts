@@ -132,12 +132,7 @@ export function structuredChatNamingDeps(
       // agy names a chat by sending Orca's prompt on the chat's sign-in, so only once opted in.
       const agyNamingAllowed = (): boolean =>
         getStore().getSettings().antigravityChatNaming === true
-      const projectTitle = nameContext?.projectTitle ?? workspace.displayName?.trim()
-      const mergedContext = {
-        firstPrompt,
-        ...nameContext,
-        ...(projectTitle ? { projectTitle } : {})
-      }
+      const mergedContext = { firstPrompt, ...nameContext, projectTitle: workspace.displayName }
       if (useChatAgent && chatAgentNamingPath(record.provider) === 'native') {
         const generateText = getStructuredAgentSessionHost()?.deps.adapter.generateText
         try {

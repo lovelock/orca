@@ -14,7 +14,6 @@ export type StructuredChatNameGeneration =
 export type StructuredChatNameContext = {
   threadContext?: string
   previousTitle?: string
-  projectTitle?: string
 }
 
 export type StructuredChatNamingDeps = {

@@ -76,8 +76,7 @@ export function sidebarThreads(
     paneKey: string,
     agentType: string,
     host?: ExecutionHostId,
-    paneEntry?: AgentPaneThread['paneEntry'],
-    structuredChat = false
+    paneEntry?: AgentPaneThread['paneEntry']
   ) {
     if (keys.has(paneKey)) {
       return
@@ -91,10 +90,9 @@ export function sidebarThreads(
       ? findIndexedRepoOwnerForHost(storeData.repos, worktree.repoId, owner)
       : (storeData.repoMap.get(worktree.repoId) ?? null)
     keys.add(paneKey)
-    // Structured chats store their own generatedLabel via nativeChatAutoName, independent of terminal tabAutoGenerateTitle.
-    const title =
-      tab.customTitle ||
-      ((storeData.generatedTitlesEnabled || structuredChat) && tab.generatedTitle)
+    const structuredChat = !!chatPaneKeySessionId(paneKey)
+    const generatedTitlesEnabled = storeData.generatedTitlesEnabled || structuredChat
+    const title = tab.customTitle || (generatedTitlesEnabled && tab.generatedTitle)
     // A resumed session brings its own name; the tab's other names may describe an earlier one.
     const resumedName =
       paneEntry?.hasEarlierTurns &&
@@ -108,10 +106,10 @@ export function sidebarThreads(
       agentType,
       paneEntry,
       paneTitle: paneEntry
-        ? resumedName || paneTitleForEntry(paneEntry, tab, storeData.generatedTitlesEnabled)
+        ? resumedName || paneTitleForEntry(paneEntry, tab, generatedTitlesEnabled)
         : title || newTitle,
       ...(paneEntry?.hasEarlierTurns && !resumedName && { standInTitle: true }),
-      untitledChat: !paneEntry && !title && !!chatPaneKeySessionId(paneKey),
+      untitledChat: !paneEntry && !title && structuredChat,
       currentAgentState: null,
       currentAgentEntry: null,
       latestTimestamp: paneEntry?.stateStartedAt ?? tab.createdAt,
@@ -155,8 +153,7 @@ export function sidebarThreads(
       paneKey,
       entry?.agentType ?? chat.agentSessionAgent ?? 'unknown',
       chat.executionHostId ?? names.get(chat)?.owner ?? undefined,
-      entry,
-      true
+      entry
     )
   }
   for (const worktreeId of new Set(owners.values())) {

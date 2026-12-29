@@ -18,10 +18,8 @@ export type ConversationNameContext = {
 }
 
 const MAX_FIRST_PROMPT_LENGTH = 4000
-const MAX_THREAD_CONTEXT_LENGTH = 8000
 const MAX_GENERATED_NAME_LENGTH = 48
 const MAX_TITLE_MARKUP_LENGTH = 4096
-const EARLIER_CONTENT_TRUNCATION_MARKER = '[Earlier content truncated]\n\n'
 
 export function clampConversationNameFirstPrompt(firstPrompt: string): string {
   return sliceAtCodeUnitLimit(firstPrompt.trim(), MAX_FIRST_PROMPT_LENGTH)
@@ -49,17 +47,6 @@ function titleStyleRules(hasInstructions: boolean): string {
   }
   return `- Write a short, specific sidebar title in the user's language, in sentence case. Aim for 24 chars and 2-4 words (max ${MAX_GENERATED_NAME_LENGTH} chars).
 - Keep distinguishing details (affected platform, exact code name, or both sides of a comparison). Never clip a word or use ellipses.`
-}
-
-function preserveMessageEnd(message: string): string {
-  const alreadyTruncated = message.startsWith(EARLIER_CONTENT_TRUNCATION_MARKER)
-  const contents = alreadyTruncated
-    ? message.slice(EARLIER_CONTENT_TRUNCATION_MARKER.length)
-    : message
-  if (!alreadyTruncated && contents.length <= MAX_THREAD_CONTEXT_LENGTH) {
-    return contents
-  }
-  return `${EARLIER_CONTENT_TRUNCATION_MARKER}${contents.slice(-MAX_THREAD_CONTEXT_LENGTH)}`
 }
 
 function initialConversationNamePrompt(
@@ -94,7 +81,7 @@ ${titleStyleRules(hasInstructions)}
 ${avoidRule(projectTitle)}
 
 Thread contents:
-${preserveMessageEnd(threadContext)}`
+${threadContext}`
 }
 
 export function buildConversationNamePrompt(
