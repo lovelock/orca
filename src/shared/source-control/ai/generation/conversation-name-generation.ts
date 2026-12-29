@@ -36,21 +36,19 @@ export function conversationNameTaskPrompt(prompt: string): string {
     : `${prompt}\n\n${CONVERSATION_NAME_TASK_INSTRUCTION}`
 }
 
-// The UI shows the project beside the title; naming it lets small models actually omit it.
 function avoidRule(projectTitle: string | undefined): string {
   const name = projectTitle?.trim()
   return name
-    ? `- Never include the project name (${JSON.stringify(name)}); the UI already shows it next to the title. Avoid quotes, labels, filler, and trailing punctuation.`
-    : '- Avoid project names already visible in the UI, quotes, labels, filler, and trailing punctuation.'
+    ? `- Never include the project name (${JSON.stringify(name)}); avoid quotes, labels, filler, and trailing punctuation.`
+    : '- Avoid project names visible in the UI, quotes, labels, filler, and trailing punctuation.'
 }
 
 function titleStyleRules(hasInstructions: boolean): string {
   if (hasInstructions) {
-    return "- Follow the user's additional instructions at the end of this prompt. Where they conflict with these rules, including on length and format, they win."
+    return "- Follow the user's additional instructions at the end of this prompt."
   }
-  return `- Write a natural, specific sidebar label in the user's language, in sentence case. Aim for 24 characters and 2-4 words (at most ${MAX_GENERATED_NAME_LENGTH} characters).
-- Before shortening, identify what would make a similar title wrong. Keep that distinction: the affected platform rather than the working one, an exact code name, or both sides of a comparison. Use “vs” for a true comparison.
-- Omit the project even if spaced differently. Cut generic verbs, process words, and redundant modifiers first. Go longer to keep meaning. Never clip a word or use ellipses.`
+  return `- Write a short, specific sidebar title in the user's language, in sentence case. Aim for 24 chars and 2-4 words (max ${MAX_GENERATED_NAME_LENGTH} chars).
+- Keep distinguishing details (affected platform, exact code name, or both sides of a comparison). Never clip a word or use ellipses.`
 }
 
 function preserveMessageEnd(message: string): string {
@@ -70,25 +68,10 @@ function initialConversationNamePrompt(
   hasInstructions: boolean
 ): string {
   return `${CONVERSATION_NAME_PROMPT_OPENING}
-Generate a title that will help the user recognize this thread weeks later.
-Output only the title, with no heading, quotes, or explanation.
-
-Before answering, silently reduce the request to:
-- Subject: What system, feature, or problem is this really about?
-- Outcome: What does the user ultimately want to understand or change?
-- Incidental instructions: What only describes how the agent should do the work?
-
-Title the subject and outcome. Discard incidental instructions.
-
-Editorial rules:
+Output only a thread title, with no heading, quotes, or explanation.
+Title the durable subject and outcome; ignore incidental workflow instructions, tools, or deliverables.
 ${titleStyleRules(hasInstructions)}
-- Capture the umbrella goal when the request lists several symptoms or steps.
-- Name the product change, not the mock, plan, report, branch, or PR used to produce it.
-- Models, subagents, tools, output formats, and monitoring instructions do not belong in the title unless they are themselves the topic.
-- For reviews, name what is being reviewed and the relevant concern. Avoid generic titles such as "Review PR 123" when context reveals the subject.
-- For research, name the question domain rather than the requested research process.
-- Do not claim the work is complete.
-- Do not copy and truncate the user's message.
+- Do not claim the work is complete or copy-truncate the message.
 ${avoidRule(projectTitle)}
 
 User message:
@@ -102,26 +85,14 @@ function regenerateConversationNamePrompt(
   hasInstructions: boolean
 ): string {
   return `${CONVERSATION_NAME_PROMPT_OPENING}
-Regenerate the title for an existing thread so the user can recognize it weeks later.
-The previous title was ${JSON.stringify(previousTitle)}.
+Regenerate the title for this thread. The previous title was ${JSON.stringify(previousTitle)}.
 Output only the title, with no heading, quotes, or explanation.
-
-Determine the title in this order:
-1. Read all USER messages first, from first to last, and find the durable subject they share. When the user explicitly switches to a new goal, the new goal is the subject. When the requests grew past the opening one into a broader body of work, that broader work is the subject; the opening and latest requests are each only part of it. Weigh how many requests touch a topic, not how much text or assistant output one request has.
-2. Use ASSISTANT messages to resolve vague links, unnamed code, and discovered product nouns. Do not promote one assistant finding into the thread subject unless the user adopts it as a new goal.
-3. Compare that subject with the previous title. Preserve accurate scope words, especially when earlier content is truncated. Replace the previous title when it is generic, artifact-based, a completion update, or contradicted by the thread.
-4. Title the durable subject and desired outcome, not the current workflow state.
-
-Editorial rules:
+1. Read all USER messages first to find the durable subject; if the user switched goals, follow the new goal.
+2. Use ASSISTANT messages only to resolve vague references or unnamed code.
+3. Keep the previous title if it still covers the thread; replace it if generic, outdated, or artifact-based.
 ${titleStyleRules(hasInstructions)}
-- Preserve the umbrella subject when later messages focus on one finding, provider, platform, or implementation detail.
-- A thread progressing through research, planning, implementation, review, CI, merge, and monitoring has usually not changed subjects.
-- Ignore deliverables and operations such as mocks, plans, HTML, branches, PRs, tests, CI, commits, merging, and monitoring unless they are the actual topic.
-- Treat final operational follow-ups and assistant completion summaries as weak evidence of subject.
-- Do not claim the work is complete.
-- Do not copy and truncate a thread message.
+- Do not claim the work is complete or copy-truncate a message.
 ${avoidRule(projectTitle)}
-- Keep the previous title unchanged if it still covers the thread and follows the title rules. Otherwise preserve the accurate details while correcting the scope or style.
 
 Thread contents:
 ${preserveMessageEnd(threadContext)}`

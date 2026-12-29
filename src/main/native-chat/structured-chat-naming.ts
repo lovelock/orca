@@ -28,7 +28,6 @@ import { createStructuredChatProviderNamer } from './conversation-naming/structu
 import { sleep } from '#shared/timers/sleep'
 
 const GENERATION_RETRY_DELAYS_MS = [2000, 4000]
-// Re-evaluate an automatic title once a few user messages exist so terse opening prompts evolve.
 const AUTO_REFINE_USER_MESSAGE_CHECKPOINTS = [2, 5] as const
 
 function nextRefinementCheckpoint(
@@ -42,6 +41,76 @@ function nextRefinementCheckpoint(
     }
   }
   return target
+}
+
+function canAutoRefine(deps: StructuredChatNamingDeps, record: AgentSessionRecord): boolean {
+  return (
+    Boolean(deps.readNamingContext) &&
+    record.conversationName !== undefined &&
+    record.conversationNameSource !== 'user' &&
+    deps.getSettings().nativeChatAutoName !== false &&
+    !deps.isWorkerChat?.(record) &&
+    !deps.isBotHomeChat?.(record) &&
+    (Boolean(record.providerContextBoundary) || !deps.workerTaskTitle(record)) &&
+    keepsAutomaticGeneration(deps.getSettings(), record)
+  )
+}
+
+async function prepareRefinementRequest(
+  deps: StructuredChatNamingDeps,
+  refined: Map<string, { context: string | null; count: number }>,
+  request: NamingRequest,
+  context: string | null,
+  applicable: (req: NamingRequest) => boolean
+): Promise<NamingRequest | null> {
+  const { record } = request
+  if (!canAutoRefine(deps, record)) {
+    return null
+  }
+  const namingContext = await deps.readNamingContext!(record.sessionId)
+  const previous = refined.get(record.sessionId)
+  const lastCount = previous?.context === context ? previous.count : 0
+  const checkpoint = nextRefinementCheckpoint(namingContext.userMessageCount, lastCount)
+  const firstPrompt = ownRetainedString(clampConversationNameFirstPrompt(namingContext.firstPrompt))
+  if (
+    checkpoint === null ||
+    !namingContext.threadContext ||
+    !hasStructuredChatPromptText(firstPrompt) ||
+    !applicable(request)
+  ) {
+    return null
+  }
+  refined.set(record.sessionId, { context, count: checkpoint })
+  return {
+    ...request,
+    firstPrompt,
+    nameContext: {
+      threadContext: namingContext.threadContext,
+      previousTitle: record.conversationName
+    }
+  }
+}
+
+async function prepareExplicitNamingRequest(
+  deps: StructuredChatNamingDeps,
+  request: NamingRequest,
+  applicable: (req: NamingRequest) => boolean
+): Promise<NamingRequest | null> {
+  const { record } = request
+  const namingContext = deps.readNamingContext
+    ? await deps.readNamingContext(record.sessionId)
+    : null
+  const rawFirst =
+    namingContext?.firstPrompt || (await deps.readJournalFirstPrompt(record.sessionId))
+  const firstPrompt = ownRetainedString(clampConversationNameFirstPrompt(rawFirst))
+  if (!hasStructuredChatPromptText(firstPrompt) || !applicable(request)) {
+    return null
+  }
+  const nameContext: StructuredChatNameContext | undefined =
+    namingContext?.threadContext && record.conversationName
+      ? { threadContext: namingContext.threadContext, previousTitle: record.conversationName }
+      : undefined
+  return { ...request, firstPrompt, nameContext }
 }
 
 type NamingStore = NonNullable<ReturnType<StructuredChatNamingDeps['getStore']>>
@@ -203,41 +272,7 @@ export function createStructuredChatNamingHandler(deps: StructuredChatNamingDeps
     }
     const { record, automatic, refinement } = request
     if (refinement) {
-      if (
-        !deps.readNamingContext ||
-        record.conversationName === undefined ||
-        deps.isWorkerChat?.(record) === true ||
-        deps.isBotHomeChat?.(record) === true ||
-        (!record.providerContextBoundary && deps.workerTaskTitle(record)) ||
-        !keepsAutomaticGeneration(deps.getSettings(), record)
-      ) {
-        return null
-      }
-      const namingContext = await deps.readNamingContext(record.sessionId)
-      const context = contextId(record)
-      const previous = refined.get(record.sessionId)
-      const lastCount = previous?.context === context ? previous.count : 0
-      const checkpoint = nextRefinementCheckpoint(namingContext.userMessageCount, lastCount)
-      const firstPrompt = ownRetainedString(
-        clampConversationNameFirstPrompt(namingContext.firstPrompt)
-      )
-      if (
-        checkpoint === null ||
-        !namingContext.threadContext ||
-        !hasStructuredChatPromptText(firstPrompt) ||
-        !applicable(request)
-      ) {
-        return null
-      }
-      refined.set(record.sessionId, { context, count: checkpoint })
-      return {
-        ...request,
-        firstPrompt,
-        nameContext: {
-          threadContext: namingContext.threadContext,
-          previousTitle: record.conversationName
-        }
-      }
+      return prepareRefinementRequest(deps, refined, request, contextId(record), applicable)
     }
     if (automatic && record.conversationName !== undefined) {
       return null
@@ -251,23 +286,7 @@ export function createStructuredChatNamingHandler(deps: StructuredChatNamingDeps
       return null
     }
     if (!automatic) {
-      const namingContext = deps.readNamingContext
-        ? await deps.readNamingContext(record.sessionId)
-        : null
-      const rawFirst =
-        namingContext?.firstPrompt || (await deps.readJournalFirstPrompt(record.sessionId))
-      const firstPrompt = ownRetainedString(clampConversationNameFirstPrompt(rawFirst))
-      if (!hasStructuredChatPromptText(firstPrompt) || !applicable(request)) {
-        return null
-      }
-      const nameContext: StructuredChatNameContext | undefined =
-        namingContext?.threadContext && record.conversationName
-          ? {
-              threadContext: namingContext.threadContext,
-              previousTitle: record.conversationName
-            }
-          : undefined
-      return { ...request, firstPrompt, nameContext }
+      return prepareExplicitNamingRequest(deps, request, applicable)
     }
     let firstPrompt = await deps.readFirstPrompt(record.sessionId, hostStartedAt)
     firstPrompt = ownRetainedString(clampConversationNameFirstPrompt(firstPrompt))
@@ -316,13 +335,7 @@ export function createStructuredChatNamingHandler(deps: StructuredChatNamingDeps
         void providerNamer
           .adoptOwnTitle(record)
           .catch((error: unknown) => warn(record.sessionId, error))
-        if (
-          deps.readNamingContext &&
-          record.conversationName !== undefined &&
-          record.conversationNameSource !== 'user' &&
-          deps.getSettings().nativeChatAutoName !== false &&
-          keepsAutomaticGeneration(deps.getSettings(), record)
-        ) {
+        if (canAutoRefine(deps, record)) {
           work.run(record, true, true)
         }
         return

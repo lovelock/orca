@@ -54,7 +54,7 @@ import type {
   JournalOperationWindow,
   JournalOperationWindowAnchors
 } from './operation-window/journal-domain-operation-window'
-import type { StructuredChatNamingContext } from '../../../shared/agent-session/requests/structured-agent-session-first-prompt'
+import type { StructuredChatNamingContext } from '#shared/agent-session/requests/structured-agent-session-first-prompt'
 import type { JournalSqlFindReads } from './find/journal-find-reads'
 
 export type JournalSqlReads = AgentSessionJournalReads & {

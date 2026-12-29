@@ -1,5 +1,5 @@
 import type { AgentSessionRecord } from '../../../shared/agent-session/lifecycle/agent-session-record'
-import type { StructuredChatNamingContext } from '../../../shared/agent-session/requests/structured-agent-session-first-prompt'
+import type { StructuredChatNamingContext } from '#shared/agent-session/requests/structured-agent-session-first-prompt'
 import type { GlobalSettings } from '../../../shared/settings/global-settings-types'
 import type { AgentSessionRecordStore } from '../../runtime/agent-session/records/agent-session-record-store'
 import type { AgentGenerationFailureOutput } from '../../text-generation/failures/agent-failure-output'
