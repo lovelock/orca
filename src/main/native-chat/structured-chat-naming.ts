@@ -30,6 +30,16 @@ import { sleep } from '#shared/timers/sleep'
 const GENERATION_RETRY_DELAYS_MS = [2000, 4000]
 const AUTO_REFINE_USER_MESSAGE_CHECKPOINTS = [2, 5] as const
 
+const contextId = (chat: AgentSessionRecord) => chat.providerContextBoundary?.operationId ?? null
+
+function refinementCandidate(deps: StructuredChatNamingDeps, record: AgentSessionRecord) {
+  const current = deps.getStore()?.getRecord(record.sessionId)
+  if (current && contextId(current) === contextId(record) && canAutoRefine(deps, current)) {
+    return current
+  }
+  return undefined
+}
+
 function nextRefinementCheckpoint(
   userMessageCount: number,
   lastRefinedCount: number
@@ -116,7 +126,6 @@ async function prepareExplicitNamingRequest(
 
 type NamingStore = NonNullable<ReturnType<StructuredChatNamingDeps['getStore']>>
 export function createStructuredChatNamingHandler(deps: StructuredChatNamingDeps) {
-  const contextId = (chat: AgentSessionRecord) => chat.providerContextBoundary?.operationId ?? null
   const attempted = new Map<string, string | null>()
   const now = deps.now ?? Date.now
   const hostStartedAt = now()
@@ -149,8 +158,8 @@ export function createStructuredChatNamingHandler(deps: StructuredChatNamingDeps
   const work = createStructuredChatNamingWork({
     applicable,
     retryRefinement: (record) => {
-      const current = deps.getStore()?.getRecord(record.sessionId)
-      if (current && contextId(current) === contextId(record) && canAutoRefine(deps, current)) {
+      const current = refinementCandidate(deps, record)
+      if (current) {
         work.run(current, true, true)
       }
     },
