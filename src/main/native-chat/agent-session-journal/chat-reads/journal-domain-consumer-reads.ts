@@ -255,15 +255,32 @@ export function readJournalDomainConsumer(
 
 function namingContext(scope: JournalSqlScope, floor: number): StructuredChatNamingContext {
   const MAX_NAMING_CONTEXT_ROWS = 200
-  const rows = scope.db
+  const tailRows = scope.db
     .prepare(`SELECT payload_json FROM journal_items
       INDEXED BY journal_items_root_position WHERE session_id=? AND epoch=? AND hidden=0 AND root=1
       AND kind='message' AND message_role IN ('user','assistant') AND command_entry=0 AND sequence>?
-      ORDER BY sequence,sequence_index,ordinal LIMIT ?`)
+      ORDER BY sequence DESC,sequence_index DESC,ordinal DESC LIMIT ?`)
     .all(...scope.prefix, floor, MAX_NAMING_CONTEXT_ROWS)
-  const items = rows.map((row) =>
+  tailRows.reverse()
+  const items = tailRows.map((row) =>
     scope.decode<AgentJournalRenderItem>(scope.examined(row).payload_json)
   )
+  if (tailRows.length === MAX_NAMING_CONTEXT_ROWS) {
+    const users = scope.db.prepare(`SELECT payload_json FROM journal_items
+        INDEXED BY journal_items_root_position WHERE session_id=? AND epoch=? AND hidden=0 AND root=1
+        AND kind='message' AND message_role='user' AND command_entry=0 AND sequence>?
+        ORDER BY sequence,sequence_index,ordinal`)
+    for (const row of users.iterate(...scope.prefix, floor)) {
+      const first = scope.decode<AgentJournalRenderItem>(scope.examined(row).payload_json)
+      if (items.some((item) => item.itemId === first.itemId)) {
+        break
+      }
+      if (firstStructuredAgentSessionPrompt([first])) {
+        items.unshift(first)
+        break
+      }
+    }
+  }
   return buildStructuredChatNamingContext(items)
 }
 

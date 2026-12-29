@@ -67,9 +67,12 @@ async function prepareRefinementRequest(
   if (!canAutoRefine(deps, record)) {
     return null
   }
-  const namingContext = await deps.readNamingContext!(record.sessionId)
   const previous = refined.get(record.sessionId)
   const lastCount = previous?.context === context ? previous.count : 0
+  if (lastCount === AUTO_REFINE_USER_MESSAGE_CHECKPOINTS.at(-1)) {
+    return null
+  }
+  const namingContext = await deps.readNamingContext!(record.sessionId)
   const checkpoint = nextRefinementCheckpoint(namingContext.userMessageCount, lastCount)
   const firstPrompt = ownRetainedString(clampConversationNameFirstPrompt(namingContext.firstPrompt))
   if (
@@ -106,10 +109,9 @@ async function prepareExplicitNamingRequest(
   if (!hasStructuredChatPromptText(firstPrompt) || !applicable(request)) {
     return null
   }
-  const nameContext: StructuredChatNameContext | undefined =
-    namingContext?.threadContext && record.conversationName
-      ? { threadContext: namingContext.threadContext, previousTitle: record.conversationName }
-      : undefined
+  const nameContext: StructuredChatNameContext | undefined = namingContext?.threadContext
+    ? { threadContext: namingContext.threadContext, previousTitle: record.conversationName }
+    : undefined
   return { ...request, firstPrompt, nameContext }
 }
 

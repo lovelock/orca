@@ -80,16 +80,15 @@ ${limitTitleMessage(firstPrompt, MAX_FIRST_PROMPT_LENGTH)}`
 
 function regenerateConversationNamePrompt(
   threadContext: string,
-  previousTitle: string,
+  previousTitle: string | undefined,
   projectTitle: string | undefined,
   hasInstructions: boolean
 ): string {
   return `${CONVERSATION_NAME_PROMPT_OPENING}
-Regenerate the title for this thread. The previous title was ${JSON.stringify(previousTitle)}.
+Regenerate the title for this thread. ${previousTitle ? `The previous title was ${JSON.stringify(previousTitle)}.` : ''}
 Output only the title, with no heading, quotes, or explanation.
 1. Read all USER messages first to find the durable subject; if the user switched goals, follow the new goal.
-2. Use ASSISTANT messages only to resolve vague references or unnamed code.
-3. Keep the previous title if it still covers the thread; replace it if generic, outdated, or artifact-based.
+2. Use ASSISTANT messages only to resolve vague references or unnamed code.${previousTitle ? '\n3. Keep the previous title if it still covers the thread; replace it if generic, outdated, or artifact-based.' : ''}
 ${titleStyleRules(hasInstructions)}
 - Do not claim the work is complete or copy-truncate a message.
 ${avoidRule(projectTitle)}
@@ -106,19 +105,18 @@ export function buildConversationNamePrompt(
   const hasInstructions = extra.length > 0
   const threadContext = context.threadContext?.trim()
   const previousTitle = context.previousTitle?.trim()
-  const basePrompt =
-    threadContext && previousTitle
-      ? regenerateConversationNamePrompt(
-          threadContext,
-          previousTitle,
-          context.projectTitle,
-          hasInstructions
-        )
-      : initialConversationNamePrompt(
-          clampConversationNameFirstPrompt(context.firstPrompt),
-          context.projectTitle,
-          hasInstructions
-        )
+  const basePrompt = threadContext
+    ? regenerateConversationNamePrompt(
+        threadContext,
+        previousTitle,
+        context.projectTitle,
+        hasInstructions
+      )
+    : initialConversationNamePrompt(
+        clampConversationNameFirstPrompt(context.firstPrompt),
+        context.projectTitle,
+        hasInstructions
+      )
   return conversationNameTaskPrompt(
     extra ? `${basePrompt}\n\nAdditional instructions:\n${extra}` : basePrompt
   )
