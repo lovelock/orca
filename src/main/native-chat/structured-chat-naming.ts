@@ -1,4 +1,7 @@
-import type { StructuredChatNamingDeps } from './conversation-naming/structured-chat-naming-types'
+import type {
+  StructuredChatNameContext,
+  StructuredChatNamingDeps
+} from './conversation-naming/structured-chat-naming-types'
 import {
   createStructuredChatNamingFailures,
   type NamingRunFailure
@@ -25,10 +28,27 @@ import { createStructuredChatProviderNamer } from './conversation-naming/structu
 import { sleep } from '#shared/timers/sleep'
 
 const GENERATION_RETRY_DELAYS_MS = [2000, 4000]
+// Re-evaluate an automatic title once a few user messages exist so terse opening prompts evolve.
+const AUTO_REFINE_USER_MESSAGE_CHECKPOINTS = [2, 5] as const
+
+function nextRefinementCheckpoint(
+  userMessageCount: number,
+  lastRefinedCount: number
+): number | null {
+  let target: number | null = null
+  for (const checkpoint of AUTO_REFINE_USER_MESSAGE_CHECKPOINTS) {
+    if (userMessageCount >= checkpoint && checkpoint > lastRefinedCount) {
+      target = checkpoint
+    }
+  }
+  return target
+}
+
 type NamingStore = NonNullable<ReturnType<StructuredChatNamingDeps['getStore']>>
 export function createStructuredChatNamingHandler(deps: StructuredChatNamingDeps) {
   const contextId = (chat: AgentSessionRecord) => chat.providerContextBoundary?.operationId ?? null
   const attempted = new Map<string, string | null>()
+  const refined = new Map<string, { context: string | null; count: number }>()
   const now = deps.now ?? Date.now
   const hostStartedAt = now()
   const logger = neverThrowingStructuredAgentSessionLogger(deps.logger)
@@ -68,11 +88,13 @@ export function createStructuredChatNamingHandler(deps: StructuredChatNamingDeps
         request.record,
         firstPrompt,
         request.record.conversationName ?? '',
-        request.automatic ? GENERATION_RETRY_DELAYS_MS : [],
-        () => applicable(request)
+        request.automatic && !request.refinement ? GENERATION_RETRY_DELAYS_MS : [],
+        () => applicable(request),
+        request.nameContext,
+        request.refinement === true
       )
       const store = deps.getStore()
-      if (name && store && applicable(request)) {
+      if (name && name !== request.record.conversationName && store && applicable(request)) {
         await setName(store, request.record, name)
       }
     },
@@ -109,13 +131,17 @@ export function createStructuredChatNamingHandler(deps: StructuredChatNamingDeps
     firstPrompt: string,
     forName: string,
     retryDelays: readonly number[],
-    stillCurrent: () => boolean
+    stillCurrent: () => boolean,
+    nameContext?: StructuredChatNameContext,
+    silentFailure = false
   ): Promise<string | null> {
-    attempted.set(record.sessionId, contextId(record))
+    if (!silentFailure) {
+      attempted.set(record.sessionId, contextId(record))
+    }
     for (let attempt = 0; stillCurrent(); attempt += 1) {
       let failure: NamingRunFailure
       try {
-        const result = await deps.generate(record, firstPrompt, stillCurrent)
+        const result = await deps.generate(record, firstPrompt, stillCurrent, nameContext)
         if (!result) {
           return null
         }
@@ -133,7 +159,7 @@ export function createStructuredChatNamingHandler(deps: StructuredChatNamingDeps
       }
       const delay = retryDelays[attempt]
       if (delay === undefined) {
-        if (stillCurrent()) {
+        if (!silentFailure && stillCurrent()) {
           fail(record, forName, failure)
         }
         return null
@@ -175,7 +201,44 @@ export function createStructuredChatNamingHandler(deps: StructuredChatNamingDeps
     if (!store || desiredRequest() !== request || !applicable(request)) {
       return null
     }
-    const { record, automatic } = request
+    const { record, automatic, refinement } = request
+    if (refinement) {
+      if (
+        !deps.readNamingContext ||
+        record.conversationName === undefined ||
+        deps.isWorkerChat?.(record) === true ||
+        deps.isBotHomeChat?.(record) === true ||
+        (!record.providerContextBoundary && deps.workerTaskTitle(record)) ||
+        !keepsAutomaticGeneration(deps.getSettings(), record)
+      ) {
+        return null
+      }
+      const namingContext = await deps.readNamingContext(record.sessionId)
+      const context = contextId(record)
+      const previous = refined.get(record.sessionId)
+      const lastCount = previous?.context === context ? previous.count : 0
+      const checkpoint = nextRefinementCheckpoint(namingContext.userMessageCount, lastCount)
+      const firstPrompt = ownRetainedString(
+        clampConversationNameFirstPrompt(namingContext.firstPrompt)
+      )
+      if (
+        checkpoint === null ||
+        !namingContext.threadContext ||
+        !hasStructuredChatPromptText(firstPrompt) ||
+        !applicable(request)
+      ) {
+        return null
+      }
+      refined.set(record.sessionId, { context, count: checkpoint })
+      return {
+        ...request,
+        firstPrompt,
+        nameContext: {
+          threadContext: namingContext.threadContext,
+          previousTitle: record.conversationName
+        }
+      }
+    }
     if (automatic && record.conversationName !== undefined) {
       return null
     }
@@ -187,15 +250,29 @@ export function createStructuredChatNamingHandler(deps: StructuredChatNamingDeps
       }
       return null
     }
-    let firstPrompt = await (automatic
-      ? deps.readFirstPrompt(record.sessionId, hostStartedAt)
-      : deps.readJournalFirstPrompt(record.sessionId))
+    if (!automatic) {
+      const namingContext = deps.readNamingContext
+        ? await deps.readNamingContext(record.sessionId)
+        : null
+      const rawFirst =
+        namingContext?.firstPrompt || (await deps.readJournalFirstPrompt(record.sessionId))
+      const firstPrompt = ownRetainedString(clampConversationNameFirstPrompt(rawFirst))
+      if (!hasStructuredChatPromptText(firstPrompt) || !applicable(request)) {
+        return null
+      }
+      const nameContext: StructuredChatNameContext | undefined =
+        namingContext?.threadContext && record.conversationName
+          ? {
+              threadContext: namingContext.threadContext,
+              previousTitle: record.conversationName
+            }
+          : undefined
+      return { ...request, firstPrompt, nameContext }
+    }
+    let firstPrompt = await deps.readFirstPrompt(record.sessionId, hostStartedAt)
     firstPrompt = ownRetainedString(clampConversationNameFirstPrompt(firstPrompt))
     if (!hasStructuredChatPromptText(firstPrompt) || !applicable(request)) {
       return null
-    }
-    if (!automatic) {
-      return { ...request, firstPrompt }
     }
     const seeded = await store.compareAndSetConversationName(
       record.sessionId,
@@ -239,6 +316,15 @@ export function createStructuredChatNamingHandler(deps: StructuredChatNamingDeps
         void providerNamer
           .adoptOwnTitle(record)
           .catch((error: unknown) => warn(record.sessionId, error))
+        if (
+          deps.readNamingContext &&
+          record.conversationName !== undefined &&
+          record.conversationNameSource !== 'user' &&
+          deps.getSettings().nativeChatAutoName !== false &&
+          keepsAutomaticGeneration(deps.getSettings(), record)
+        ) {
+          work.run(record, true, true)
+        }
         return
       }
       if (!record || attempted.get(summary.sessionId) === contextId(record)) {

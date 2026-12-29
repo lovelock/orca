@@ -1,6 +1,14 @@
 import type { AgentSessionRecord } from '../../../shared/agent-session/lifecycle/agent-session-record'
+import type { StructuredChatNameContext } from './structured-chat-naming-types'
 
-export type NamingRequest = { record: AgentSessionRecord; automatic: boolean; firstPrompt?: string }
+export type NamingRequest = {
+  record: AgentSessionRecord
+  automatic: boolean
+  /** True when refreshing an existing automatic title from multi-message context. */
+  refinement?: boolean
+  firstPrompt?: string
+  nameContext?: StructuredChatNameContext
+}
 type NamingJob = {
   desired?: NamingRequest
   executing?: NamingRequest
@@ -113,7 +121,7 @@ export function createStructuredChatNamingWork(deps: {
     }
   }
   return {
-    run(record: AgentSessionRecord, automatic: boolean) {
+    run(record: AgentSessionRecord, automatic: boolean, refinement = false) {
       const { sessionId } = record
       const job: NamingJob = jobs.get(sessionId) ?? { preparing: false, lastRecord: record }
       const pending = job.desired ?? job.executing
@@ -128,7 +136,7 @@ export function createStructuredChatNamingWork(deps: {
         return
       }
       job.lastRecord = record
-      job.desired = { record, automatic }
+      job.desired = { record, automatic, refinement }
       jobs.set(sessionId, job)
       if (!job.preparing && !job.settling) {
         startPrepare(sessionId, job)
