@@ -951,6 +951,16 @@ jobs:
 
       - wait: full-source
 
+      # Forks may lack the release tags used by both compatibility checks.
+      - name: Fetch missing upstream compatibility baselines
+        if: github.repository == 'lovelock/orca'
+        run: |
+          for tag in v1.4.199 v1.4.249 v1.4.326 "v$ORCA_COMPAT_OLD_RELEASE"; do
+            if ! git show-ref --verify --quiet "refs/tags/$tag"; then
+              git fetch --depth=1 --no-tags https://github.com/stablyai/orca.git "refs/tags/$tag:refs/tags/$tag"
+            fi
+          done
+
       # R1: an upgrade from the newest release must adopt its live terminal daemon.
       - name: Daemon protocol crossing against newest release
         run: pnpm run check:daemon-protocol-crossing
