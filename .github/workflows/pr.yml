@@ -955,7 +955,7 @@ jobs:
       - name: Fetch missing upstream compatibility baselines
         if: github.repository == 'lovelock/orca'
         run: |
-          for tag in v1.4.326 "v$ORCA_COMPAT_OLD_RELEASE"; do
+          for tag in v1.4.199 v1.4.249 v1.4.326 "v$ORCA_COMPAT_OLD_RELEASE"; do
             if ! git show-ref --verify --quiet "refs/tags/$tag"; then
               git fetch --depth=1 --no-tags https://github.com/stablyai/orca.git "refs/tags/$tag:refs/tags/$tag"
             fi

@@ -32,6 +32,24 @@ const AUTO_REFINE_USER_MESSAGE_CHECKPOINTS = [2, 5] as const
 
 const contextId = (chat: AgentSessionRecord) => chat.providerContextBoundary?.operationId ?? null
 
+function fallbackCandidate(
+  deps: StructuredChatNamingDeps,
+  record: AgentSessionRecord,
+  attempted: Map<string, string | null>
+) {
+  const current = deps.getStore()?.getRecord(record.sessionId)
+  if (
+    !current ||
+    current.conversationName !== undefined ||
+    current.conversationNameSource === 'user' ||
+    contextId(current) !== contextId(record) ||
+    attempted.get(record.sessionId) !== contextId(current)
+  ) {
+    return null
+  }
+  return current
+}
+
 function refinementCandidate(deps: StructuredChatNamingDeps, record: AgentSessionRecord) {
   const current = deps.getStore()?.getRecord(record.sessionId)
   if (current && contextId(current) === contextId(record) && canAutoRefine(deps, current)) {
@@ -188,17 +206,8 @@ export function createStructuredChatNamingHandler(deps: StructuredChatNamingDeps
       }
     },
     settled: (record) => {
-      const current = deps.getStore()?.getRecord(record.sessionId)
-      if (
-        !current ||
-        current.conversationName !== undefined ||
-        current.conversationNameSource === 'user' ||
-        contextId(current) !== contextId(record) ||
-        attempted.get(record.sessionId) !== contextId(current)
-      ) {
-        return null
-      }
-      return providerNamer.allowAutomaticFallback(current)
+      const current = fallbackCandidate(deps, record, attempted)
+      return current ? providerNamer.allowAutomaticFallback(current) : null
     },
     changed: (record) => refresh(record.location.workspaceId, record.sessionId),
     warn
